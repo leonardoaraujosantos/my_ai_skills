@@ -1,7 +1,7 @@
 ---
 name: docker-tools
-description: Opinionated Docker and Docker Compose debugging and maintenance recipes - container status, unhealthy/restarting container diagnosis, logs, exec/copy, disk cleanup, compose lifecycle, networking, and images. Use when the user asks "why is my container unhealthy/restarting", wants docker logs or disk usage, says "clean up docker", "debug this container", or "compose up/down".
-argument-hint: "[container|compose-service] [action]"
+description: Opinionated Docker and Docker Compose debugging and maintenance recipes - container status, unhealthy/restarting container diagnosis, logs, exec/copy, disk cleanup, compose lifecycle, networking, images, and Docker Desktop on macOS (force-kill a hung Docker, restart it, reclaim disk). Use when the user asks "why is my container unhealthy/restarting", wants docker logs or disk usage, says "clean up docker", "free space on docker", "kill docker", "docker is frozen/hung", "restart docker", "debug this container", or "compose up/down".
+argument-hint: [container|compose-service] [action]
 ---
 
 # Docker Tools Skill
@@ -193,6 +193,69 @@ lsof -iTCP:<port> -sTCP:LISTEN     # if it's not a container, it's a host proces
 
 ---
 
+## Docker Desktop on macOS: Kill, Restart, Free Space
+
+These commands control the Docker Desktop app itself, not single containers.
+
+### Kill a hung Docker Desktop
+This sequence was verified on a hung Docker Desktop.
+- **`killall Docker` no longer works:** the app is now named "Docker Desktop".
+- **A broad `pkill -n -f docker` is unsafe:** it kills whichever process with "docker" in its command line started most recently, which may be unrelated.
+- **A plain `pkill` isn't enough:** it leaves `com.docker.backend` running, so use `-9` on Docker's own process names only.
+
+```bash
+osascript -e 'quit app "Docker Desktop"' 2>/dev/null; sleep 10
+pkill -9 -f com.docker.backend; pkill -9 -f com.docker.virtualization; pkill -9 -f 'Docker Desktop.app'
+sleep 3; pgrep -fl 'com.docker|Docker Desktop' || echo "Docker is down"
+```
+
+To confirm it is down:
+```bash
+docker info >/dev/null 2>&1 && echo "daemon UP" || echo "daemon unreachable"
+```
+
+`/Library/PrivilegedHelperTools/com.docker.vmnetd` can survive the kill. It is a root launchd helper that macOS restarts by itself, and leaving it running is harmless. Don't `sudo kill` it.
+
+Don't kill `com.apple.Virtualization.VirtualMachine` by name. That would also stop other VMs on the Mac (UTM, Lima, OrbStack and others).
+
+### Start it again and wait for the daemon
+```bash
+open -a "Docker Desktop"
+until docker info >/dev/null 2>&1; do sleep 3; done; echo "Docker is up"
+```
+
+### Free space (Docker must be running)
+Prune commands need the daemon, so start Docker first. On a machine where other projects share Docker, clean your own project first, then the caches:
+
+```bash
+docker system df                                        # 1. measure
+
+# 2. your own compose projects. Use -v only on throwaway test stacks, never a stack whose data you keep.
+docker compose -f <test-stack.yaml> down -v --remove-orphans
+docker compose -f <dev-stack.yaml> down --remove-orphans
+
+# 3. shared but low-risk: cache and leftovers, no volumes
+docker builder prune -af       # all build cache, usually the biggest win; rebuilds just get slower
+docker image prune -f          # untagged images only
+docker container prune -f      # stopped containers of EVERY project (their volumes stay)
+
+docker system df                                        # 4. measure again
+```
+
+On a shared Docker, never run `docker volume prune` or `docker system prune --volumes`. They delete every stopped project's database volumes.
+
+### Give the space back to macOS
+Pruning frees space inside Docker Desktop's disk image, but the image file doesn't shrink on its own. To reclaim it on the Mac, open Docker Desktop → Settings → Resources and lower the disk limit.
+
+Troubleshoot → "Clean / Purge data" also reclaims the space, but it wipes every image, container and volume of every project. Only use it after the user confirms.
+
+To see how big the disk image file is:
+```bash
+du -sh ~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw 2>/dev/null
+```
+
+---
+
 ## Safety Rules
 
 - **Show before destroy.** Before any `rm`, `prune`, or `down -v`, run the matching list command (`docker ps -a`, `docker volume ls`, `docker system df -v`, `docker images -f dangling=true`) so the user sees exactly what will be affected, then get confirmation.
@@ -200,3 +263,5 @@ lsof -iTCP:<port> -sTCP:LISTEN     # if it's not a container, it's a host proces
 - **Never run `docker system prune -a --volumes` blindly.** Prefer the staged prune order in the cleanup section.
 - **Prefer targeted over bulk.** `docker rm <c>` / `docker rmi <img>` / `docker volume rm <v>` on named items beats a broad prune.
 - **Don't `docker kill` when `docker stop` will do** — give the app its shutdown grace period first.
+- **Shared Docker hosts.** When other projects use the same Docker, scope `down -v` and `rm` to your own compose project, and treat `container prune`, `image prune -a` and any volume prune as affecting everyone.
+- **Kill Docker Desktop by its own process names** (`com.docker.backend`, `com.docker.virtualization`, `Docker Desktop.app`), never by a broad pattern like `pkill -f docker`.
