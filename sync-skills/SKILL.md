@@ -62,7 +62,8 @@ sensitive files, even if they live inside a skill directory:
 
 Use `--dry-run` to see exactly what would be pushed (skipped files are marked
 `[skip secret]` / `[skip scope]`). If the remote can't be pulled, the sync
-aborts rather than pushing from a possibly-stale clone.
+aborts rather than pushing from a possibly-stale clone. A failed commit or push
+exits non-zero, and the next run retries any commit that was left unpushed.
 
 ## Workflow
 

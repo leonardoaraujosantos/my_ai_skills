@@ -123,7 +123,7 @@ def clone_or_pull_repo():
     """Clone the repo or pull latest changes."""
     if REPO_LOCAL.exists():
         print("Pulling latest changes...")
-        result = run_cmd("git pull origin main", cwd=REPO_LOCAL, check=False)
+        result = run_cmd("git pull origin main", cwd=REPO_LOCAL)
         if result is None:
             # Fail hard: pushing from a stale local clone can clobber commits
             # that landed on the remote since it was cloned.
@@ -182,18 +182,14 @@ def get_changes(repo_path):
     return []
 
 
-def commit_and_push(message, repo_path):
-    """Commit and push changes."""
-    # Stage all changes
-    run_cmd("git add .", cwd=repo_path)
+def has_unpushed_commits(repo_path):
+    """True if a previous run committed but failed to push."""
+    count = run_cmd("git rev-list --count origin/main..HEAD", cwd=repo_path)
+    return count not in (None, "0")
 
-    # Check if there are changes to commit
-    changes = get_changes(repo_path)
-    if not changes:
-        print("No changes to commit.")
-        return False
 
-    # Commit
+def commit_changes(message, repo_path):
+    """Commit the staged changes. Returns False on failure."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     full_message = f"{message}\n\nSynced at: {timestamp}"
 
@@ -201,7 +197,7 @@ def commit_and_push(message, repo_path):
     msg_file = repo_path / ".commit_msg"
     msg_file.write_text(full_message)
 
-    result = run_cmd(f'git commit -F .commit_msg', cwd=repo_path, check=False)
+    result = run_cmd("git commit -F .commit_msg", cwd=repo_path)
     msg_file.unlink()  # Clean up
 
     if result is None:
@@ -209,10 +205,22 @@ def commit_and_push(message, repo_path):
         return False
 
     print(f"Committed: {message}")
+    return True
 
-    # Push
-    result = run_cmd("git push origin main", cwd=repo_path, check=False)
-    if result is None:
+
+def commit_and_push(message, repo_path):
+    """Commit and push changes. Returns False if any git step failed."""
+    if run_cmd("git add .", cwd=repo_path) is None:
+        return False
+
+    if get_changes(repo_path):
+        if not commit_changes(message, repo_path):
+            return False
+    elif not has_unpushed_commits(repo_path):
+        print("No changes to commit.")
+        return True
+
+    if run_cmd("git push origin main", cwd=repo_path) is None:
         print("Push failed. You may need to push manually.")
         return False
 
@@ -308,7 +316,8 @@ def main():
     if not message:
         message = generate_commit_message(synced)
 
-    commit_and_push(message, REPO_LOCAL)
+    if not commit_and_push(message, REPO_LOCAL):
+        sys.exit(1)
 
     print(f"\nSynced {len(synced)} skill(s) to {REPO_URL}")
 
