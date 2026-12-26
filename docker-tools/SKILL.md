@@ -1,7 +1,7 @@
 ---
 name: docker-tools
 description: Opinionated Docker and Docker Compose debugging and maintenance recipes - container status, unhealthy/restarting container diagnosis, logs, exec/copy, disk cleanup, compose lifecycle, networking, images, and Docker Desktop on macOS (force-kill a hung Docker, restart it, reclaim disk). Use when the user asks "why is my container unhealthy/restarting", wants docker logs or disk usage, says "clean up docker", "free space on docker", "kill docker", "docker is frozen/hung", "restart docker", "debug this container", or "compose up/down".
-argument-hint: [container|compose-service] [action]
+argument-hint: '[container|compose-service] [action]'
 ---
 
 # Docker Tools Skill
